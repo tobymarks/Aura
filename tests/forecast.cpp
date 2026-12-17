@@ -7,6 +7,12 @@ int main() {
   JsonDocument doc;
   assert(!deserializeJson(doc, std::cin));
   assert(validForecast(doc));
+  const time_t reference = 1797496200; // 2026-12-17 08:30 UTC
+  assert(recentForecast(doc, reference));
+  assert(recentForecast(doc, reference + 44 * 60));
+  assert(!recentForecast(doc, reference + 46 * 60));
+  assert(!recentForecast(doc, reference - 6 * 60));
+  assert(!validTime("2026-12-1xT08:30", true));
   doc["current"]["temperature_2m"] = 0;
   assert(validForecast(doc));
   doc["current"]["temperature_2m"] = nullptr;

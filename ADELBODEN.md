@@ -2,7 +2,19 @@
 
 Das Display zeigt Modellwerte von Open-Meteo für die Außenluft in zwei Metern Höhe. Die Ortsmitte von Adelboden (46.49142, 7.56031, rund 1328 m) ist der Standard bei leerem Speicher. Gespeicherte Einstellungen haben Vorrang. Bei einer Wohnung am Hang können Höhe, Sonneneinstrahlung und Kaltluft im Tal zu Abweichungen führen.
 
-Die große Zahl zeigt Zehntelgrade. „Stand“ gibt die Ortszeit des Wetterwerts an. „Jetzt“ rundet denselben Wert auf ganze Grad. Die weiteren Stunden zeigen die Prognose. Fehlen Temperaturdaten oder schlägt der Abruf fehl, blendet Aura die Werte aus und versucht es nach einer Minute erneut. Im Normalbetrieb erfolgt der Abruf alle zehn Minuten.
+Die große Zahl zeigt Zehntelgrade. „Stand“ gibt die Ortszeit des Wetterwerts an. „Jetzt“ rundet denselben Wert auf ganze Grad. Die weiteren Stunden zeigen die Prognose. Im Normalbetrieb erfolgt der Abruf alle zehn Minuten.
+
+## Betrieb ohne Aufsicht
+
+- Bei „Offline“ fehlt WLAN. „Alt“ kennzeichnet einen fehlgeschlagenen Abruf oder veraltete Daten. Daneben stehen Monat, Tag und Uhrzeit des letzten gültigen Wetterwerts. Nach einem Neustart oder Ortswechsel erscheint bis zum ersten gültigen Abruf „--“.
+- Bei gespeicherten Zugangsdaten bleibt die Hauptansicht auch dann verfügbar, wenn der Router später startet. Aura versucht es alle 20 Sekunden erneut und startet nach jeweils 30 Versuchen das WLAN-Modul neu. Bei Rückkehr der Verbindung lädt Aura sofort neue Daten. Nur ohne gespeichertes Netz öffnet sich das Einrichtungsportal. Bei geändertem Passwort das WLAN über die Einstellungen zurücksetzen.
+- Für HTTPS benötigt das Gerät nach einem Kaltstart die Uhrzeit über NTP. Bei „NTP ...“ wartet es auf einen Zeitserver und versucht es jede Minute erneut. Für Zürich gelten die lokalen Sommerzeitregeln.
+- Bei Abruffehlern wartet Aura zunächst 30 Sekunden, danach 1, 2 und maximal 4 Minuten. Nach sechs aufeinanderfolgenden Transportfehlern trennt das Gerät die WLAN-Verbindung, um DHCP und DNS zu erneuern. Antworten älter als 45 Minuten oder mehr als 5 Minuten in der Zukunft werden abgelehnt.
+- Die Netzwerkaufgabe läuft getrennt von der Anzeige. Wenn die Aufgabe oder die Hauptschleife länger als 45 Sekunden blockiert, startet das Gerät neu. Ein regulärer WLAN-Ausfall löst keinen Neustart aus. Der letzte gültige Wetterdatensatz bleibt nur im RAM.
+
+## Bezug zu den offenen Fehlerberichten
+
+Die Änderungen betreffen [Abruffehler](https://github.com/Surrey-Homeware/Aura/issues/44), [ausbleibende Updates](https://github.com/Surrey-Homeware/Aura/issues/43), [Netzausfälle](https://github.com/Surrey-Homeware/Aura/issues/42) und [die Stundenansicht](https://github.com/Surrey-Homeware/Aura/issues/16). Die [Ortssuche](https://github.com/Surrey-Homeware/Aura/issues/41) verwendet eine dynamische Trefferliste und zeigt zur [Unterscheidung gleichnamiger Orte](https://github.com/Surrey-Homeware/Aura/issues/17) Bezirk, Region und Land an, soweit verfügbar. [Nebelsymbole](https://github.com/Surrey-Homeware/Aura/issues/18) werden dunkler dargestellt.
 
 ## Build und Test
 
@@ -12,8 +24,10 @@ Im Projektverzeichnis mit PlatformIO ausführen.
 pio run -e cyd
 c++ -std=c++17 -I.pio/libdeps/cyd/ArduinoJson/src tests/forecast.cpp -o /tmp/aura-test
 /tmp/aura-test < tests/adelboden.json
+c++ -std=c++17 tests/recovery.cpp -o /tmp/aura-recovery
+/tmp/aura-recovery
 ```
 
-Der Test verwendet eine gespeicherte API-Antwort und prüft auch Frost, echte Nullwerte, fehlende Temperaturen, ungültige Datumsangaben und gekürzte Vorhersagen.
+Der erste Test verwendet eine gespeicherte API-Antwort und prüft auch Frost, echte Nullwerte, fehlende Temperaturen, ungültige Datumsangaben und gekürzte Vorhersagen. Der zweite simuliert Ausfälle, Wiederverbindung und 100.000 Abrufintervalle über mehrere Überläufe des Millisekundenzählers.
 
 Die Konfiguration ist für das ESP32-2432S028R mit ILI9341 und 4 MB Flash ausgelegt. Vor einem Update das Partitionslayout prüfen und ein vollständiges Backup außerhalb von Git ablegen. Es kann WLAN-Zugangsdaten enthalten.
