@@ -9,6 +9,7 @@
 #include <Preferences.h>
 #include "esp_system.h"
 #include "translations.h"
+#include "forecast.h"
 
 #define XPT2046_IRQ 36   // T_IRQ
 #define XPT2046_MOSI 32  // T_DIN
@@ -20,10 +21,9 @@
 #define SCREEN_HEIGHT 320
 #define DRAW_BUF_SIZE (SCREEN_WIDTH * SCREEN_HEIGHT / 10 * (LV_COLOR_DEPTH / 8))
 
-#define LATITUDE_DEFAULT "51.5074"
-#define LONGITUDE_DEFAULT "-0.1278"
-#define LOCATION_DEFAULT "London"
-#define DEFAULT_CAPTIVE_SSID "Aura"
+#define LATITUDE_DEFAULT "46.49142"
+#define LONGITUDE_DEFAULT "7.56031"
+#define LOCATION_DEFAULT "Adelboden, Bern"
 #define UPDATE_INTERVAL 600000UL  // 10 minutes
 
 // Night mode starts at 10pm and ends at 6am
@@ -83,6 +83,8 @@ static lv_timer_t *temp_screen_wakeup_timer = nullptr;
 
 // UI components
 static lv_obj_t *lbl_today_temp;
+static lv_obj_t *lbl_update;
+static bool weather_ok = false;
 static lv_obj_t *lbl_today_feels_like;
 static lv_obj_t *img_today_icon;
 static lv_obj_t *lbl_forecast;
@@ -232,7 +234,7 @@ static void update_clock(lv_timer_t *timer) {
 
   check_for_night_mode();
 
-  if (!getLocalTime(&timeinfo)) return;
+  if (!getLocalTime(&timeinfo, 0)) return;
 
   const LocalizedStrings* strings = get_strings(current_language);
   char buf[16];
@@ -320,6 +322,7 @@ void setup() {
   pinMode(LCD_BACKLIGHT_PIN, OUTPUT);
 
   lv_init();
+  lv_tick_set_cb([]() -> uint32_t { return millis(); });
 
   // Init touchscreen
   touchscreenSPI.begin(XPT2046_CLK, XPT2046_MISO, XPT2046_MOSI, XPT2046_CS);
@@ -341,8 +344,8 @@ void setup() {
   location = prefs.getString("location", LOCATION_DEFAULT);
   use_night_mode = prefs.getBool("useNightMode", false);
   uint32_t brightness = prefs.getUInt("brightness", 255);
-  use_24_hour = prefs.getBool("use24Hour", false);
-  current_language = (Language)prefs.getUInt("language", LANG_EN);
+  use_24_hour = prefs.getBool("use24Hour", true);
+  current_language = (Language)prefs.getUInt("language", LANG_DE);
   analogWrite(LCD_BACKLIGHT_PIN, brightness);
 
   // Check for Wi-Fi config and request it if not available
@@ -374,12 +377,12 @@ void loop() {
   lv_timer_handler();
   static uint32_t last = millis();
 
-  if (millis() - last >= UPDATE_INTERVAL) {
+  if (millis() - last >= (weather_ok ? UPDATE_INTERVAL : 60000UL)) {
     fetch_and_update_weather();
     last = millis();
   }
 
-  lv_tick_inc(5);
+
   delay(5);
 }
 
@@ -421,10 +424,16 @@ void create_ui() {
 
   const LocalizedStrings* strings = get_strings(current_language);
 
+  lbl_update = lv_label_create(scr);
+  lv_obj_set_style_text_font(lbl_update, get_font_12(), 0);
+  lv_obj_set_style_text_color(lbl_update, lv_color_white(), 0);
+  lv_obj_align(lbl_update, LV_ALIGN_TOP_MID, 45, 94);
+  lv_label_set_text(lbl_update, "");
+
   lbl_today_temp = lv_label_create(scr);
   lv_label_set_text(lbl_today_temp, strings->temp_placeholder);
-  lv_obj_set_style_text_font(lbl_today_temp, get_font_42(), LV_PART_MAIN | LV_STATE_DEFAULT);
-  lv_obj_align(lbl_today_temp, LV_ALIGN_TOP_MID, 45, 25);
+  lv_obj_set_style_text_font(lbl_today_temp, &lv_font_montserrat_32, LV_PART_MAIN | LV_STATE_DEFAULT);
+  lv_obj_align(lbl_today_temp, LV_ALIGN_TOP_MID, 45, 31);
   lv_obj_add_style(lbl_today_temp, &default_label_style, LV_PART_MAIN | LV_STATE_DEFAULT);
 
   lbl_today_feels_like = lv_label_create(scr);
@@ -582,7 +591,7 @@ static void location_cancel_event_cb(lv_event_t *e) {
   location_win = nullptr;
 }
 
-void screen_event_cb(lv_event_t *e) {
+static void screen_event_cb(lv_event_t *e) {
   create_settings_window();
 }
 
@@ -940,7 +949,7 @@ static void settings_event_handler(lv_event_t *e) {
 // Screen dimming functions implementation
 bool night_mode_should_be_active() {
   struct tm timeinfo;
-  if (!getLocalTime(&timeinfo)) return false;
+  if (!getLocalTime(&timeinfo, 0)) return false;
 
   if (!use_night_mode) return false;
   
@@ -1005,19 +1014,19 @@ void do_geocode_query(const char *q) {
 }
 
 void fetch_and_update_weather() {
+  bool hourly_visible = !lv_obj_has_flag(box_hourly, LV_OBJ_FLAG_HIDDEN);
+  weather_ok = false;
+  lv_obj_add_flag(box_daily, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_add_flag(box_hourly, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_add_flag(img_today_icon, LV_OBJ_FLAG_HIDDEN);
+  lv_label_set_text(lbl_today_temp, "--");
+  lv_label_set_text(lbl_today_feels_like, "");
+  lv_label_set_text(lbl_forecast, "");
+  lv_label_set_text(lbl_update, current_language == LANG_DE ? "Keine neuen Daten" : "Update failed");
   if (WiFi.status() != WL_CONNECTED) {
-    Serial.println("WiFi no longer connected. Attempting to reconnect...");
-    WiFi.disconnect();
-    WiFiManager wm;  
-    wm.autoConnect(DEFAULT_CAPTIVE_SSID);
-    delay(1000);  
-    if (WiFi.status() != WL_CONNECTED) { 
-      Serial.println("WiFi connection still unavailable.");
-      return;   
-    }
-    Serial.println("WiFi connection reestablished.");
+    WiFi.reconnect();
+    return;
   }
-
 
   String url = String("http://api.open-meteo.com/v1/forecast?latitude=")
                + latitude + "&longitude=" + longitude
@@ -1034,9 +1043,9 @@ void fetch_and_update_weather() {
     Serial.println("Updated weather from open-meteo: " + url);
 
     String payload = http.getString();
-    DynamicJsonDocument doc(32 * 1024);
+    JsonDocument doc;
 
-    if (deserializeJson(doc, payload) == DeserializationError::Ok) {
+    if (!deserializeJson(doc, payload) && validForecast(doc)) {
       float t_now = doc["current"]["temperature_2m"].as<float>();
       float t_ap = doc["current"]["apparent_temperature"].as<float>();
       int code_now = doc["current"]["weather_code"].as<int>();
@@ -1054,8 +1063,15 @@ void fetch_and_update_weather() {
       Serial.println(utc_offset_seconds);
 
       char unit = use_fahrenheit ? 'F' : 'C';
-      lv_label_set_text_fmt(lbl_today_temp, "%.0f°%c", t_now, unit);
-      lv_label_set_text_fmt(lbl_today_feels_like, "%s %.0f°%c", strings->feels_like_temp, t_ap, unit);
+      const char *stamp = doc["current"]["time"];
+      lv_label_set_text_fmt(lbl_update, "%s %s", current_language == LANG_DE ? "Stand" : "As of", stamp + 11);
+      Serial.printf("Aura Adelboden build | %s | %.1f %c\n", stamp, t_now, unit);
+      weather_ok = true;
+      lv_obj_clear_flag(img_today_icon, LV_OBJ_FLAG_HIDDEN);
+      lv_obj_clear_flag(hourly_visible ? box_hourly : box_daily, LV_OBJ_FLAG_HIDDEN);
+      lv_label_set_text(lbl_forecast, hourly_visible ? strings->hourly_forecast : strings->seven_day_forecast);
+      lv_label_set_text_fmt(lbl_today_temp, "%.1f°%c", t_now, unit);
+      lv_label_set_text_fmt(lbl_today_feels_like, "%s %d°%c", strings->feels_like_temp, (int)lroundf(t_ap), unit);
       lv_img_set_src(img_today_icon, choose_image(code_now, is_day));
 
       JsonArray times = doc["daily"]["time"].as<JsonArray>();
@@ -1079,8 +1095,8 @@ void fetch_and_update_weather() {
         }
 
         lv_label_set_text_fmt(lbl_daily_day[i], "%s", dayStr);
-        lv_label_set_text_fmt(lbl_daily_high[i], "%.0f°%c", mx, unit);
-        lv_label_set_text_fmt(lbl_daily_low[i], "%.0f°%c", mn, unit);
+        lv_label_set_text_fmt(lbl_daily_high[i], "%d°%c", (int)lroundf(mx), unit);
+        lv_label_set_text_fmt(lbl_daily_low[i], "%d°%c", (int)lroundf(mn), unit);
         lv_img_set_src(img_daily[i], choose_icon(weather_codes[i].as<int>(), (i == 0) ? is_day : 1));
       }
 
@@ -1107,14 +1123,18 @@ void fetch_and_update_weather() {
         } else {
           lv_label_set_text(lbl_hourly[i], hour_name.c_str());
         }
-        lv_label_set_text_fmt(lbl_precipitation_probability[i], "%.0f%%", precipitation_probability);
-        lv_label_set_text_fmt(lbl_hourly_temp[i], "%.0f°%c", temp, unit);
+        if (precipitation_probabilities[i].is<float>())
+          lv_label_set_text_fmt(lbl_precipitation_probability[i], "%d%%", (int)lroundf(precipitation_probability));
+        else
+          lv_label_set_text(lbl_precipitation_probability[i], "--");
+        if (i == 0 && current_language != LANG_FR) temp = t_now;
+        lv_label_set_text_fmt(lbl_hourly_temp[i], "%d°%c", (int)lroundf(temp), unit);
         lv_img_set_src(img_hourly[i], choose_icon(hourly_weather_codes[i].as<int>(), hourly_is_day[i].as<int>()));
       }
 
 
     } else {
-      Serial.println("JSON parse failed on result from " + url);
+      Serial.println("Invalid forecast on result from " + url);
     }
   } else {
     Serial.println("HTTP GET failed at " + url);
