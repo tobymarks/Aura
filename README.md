@@ -2,6 +2,8 @@
 
 Aura is a simple weather widget that runs on ESP32-2432S028R ILI9341 devices with a 2.8" screen. These devices are sometimes called a "CYD" or Cheap Yellow Display.
 
+The [Guition ESP32-4848S040C variant](ADELBODEN.md#guition-esp32-4848s040c) uses a 4-inch 480 × 480 touchscreen. Build it with `pio run -e guition`.
+
 This is just the source code for the project. This project includes a case design and assembly instructions. The complete instructions are available
 here: https://makerworld.com/en/models/1382304-aura-smart-weather-forecast-display
 

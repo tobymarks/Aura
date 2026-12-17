@@ -911,7 +911,11 @@
 #define LV_USE_LINUX_DRM        0
 
 /*Interface for TFT_eSPI*/
-#define LV_USE_TFT_ESPI         1
+#ifdef AURA_GUITION
+#define LV_USE_TFT_ESPI 0
+#else
+#define LV_USE_TFT_ESPI 1
+#endif
 
 /*Driver for evdev input devices*/
 #define LV_USE_EVDEV    0

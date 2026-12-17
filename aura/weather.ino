@@ -4,8 +4,12 @@
 #include <ArduinoJson.h>
 #include <time.h>
 #include <lvgl.h>
+#ifdef AURA_GUITION
+#include "guition/panel.h"
+#else
 #include <TFT_eSPI.h>
 #include <XPT2046_Touchscreen.h>
+#endif
 #include <Preferences.h>
 #include "esp_system.h"
 #include "translations.h"
@@ -13,15 +17,30 @@
 #include "weather_client.h"
 #include "recovery.h"
 
+#ifdef AURA_GUITION
+constexpr int SCREEN_WIDTH = LCD_WIDTH;
+constexpr int SCREEN_HEIGHT = LCD_HEIGHT;
+#else
 #define XPT2046_IRQ 36   // T_IRQ
 #define XPT2046_MOSI 32  // T_DIN
 #define XPT2046_MISO 39  // T_OUT
 #define XPT2046_CLK 25   // T_CLK
 #define XPT2046_CS 33    // T_CS
 #define LCD_BACKLIGHT_PIN 21
-#define SCREEN_WIDTH 240
-#define SCREEN_HEIGHT 320
+constexpr int SCREEN_WIDTH = 240;
+constexpr int SCREEN_HEIGHT = 320;
 #define DRAW_BUF_SIZE (SCREEN_WIDTH * SCREEN_HEIGHT / 10 * (LV_COLOR_DEPTH / 8))
+
+#endif
+constexpr bool squarePanel = SCREEN_WIDTH == 480;
+
+void setBacklight(uint8_t value) {
+#ifdef AURA_GUITION
+  ledcWrite(PIN_LCD_BACKLIGHT, value);
+#else
+  analogWrite(LCD_BACKLIGHT_PIN, value);
+#endif
+}
 
 #define LATITUDE_DEFAULT "46.49142"
 #define LONGITUDE_DEFAULT "7.56031"
@@ -32,6 +51,9 @@
 #define NIGHT_MODE_START_HOUR 22
 #define NIGHT_MODE_END_HOUR 6
 
+#ifdef AURA_GUITION
+LV_FONT_DECLARE(temperature_64);
+#endif
 LV_FONT_DECLARE(lv_font_montserrat_latin_12);
 LV_FONT_DECLARE(lv_font_montserrat_latin_14);
 LV_FONT_DECLARE(lv_font_montserrat_latin_16);
@@ -61,10 +83,11 @@ const lv_font_t* get_font_42() {
   return &lv_font_montserrat_latin_42;
 }
 
+#ifndef AURA_GUITION
 SPIClass touchscreenSPI = SPIClass(VSPI);
 XPT2046_Touchscreen touchscreen(XPT2046_CS, XPT2046_IRQ);
 uint32_t draw_buf[DRAW_BUF_SIZE / 4];
-int x, y, z;
+#endif
 
 // Preferences
 static Preferences prefs;
@@ -85,6 +108,7 @@ static lv_timer_t *temp_screen_wakeup_timer = nullptr;
 // UI components
 static lv_obj_t *lbl_today_temp;
 static lv_obj_t *lbl_update;
+static lv_obj_t *lbl_place;
 static Recovery recovery;
 static NetworkJob network;
 static uint32_t locationId = 0, searchId = 0;
@@ -298,18 +322,22 @@ static void ta_defocus_cb(lv_event_t *e) {
 
 void touchscreen_read(lv_indev_t *indev, lv_indev_data_t *data) {
   static bool wakeTap = false;
+#ifdef AURA_GUITION
+  uint16_t x, y;
+  if (guition::readTouch(x, y)) {
+#else
   if (touchscreen.tirqTouched() && touchscreen.touched()) {
     TS_Point p = touchscreen.getPoint();
 
-    x = map(p.x, 200, 3700, 1, SCREEN_WIDTH);
-    y = map(p.y, 240, 3800, 1, SCREEN_HEIGHT);
-    z = p.z;
+    int x = map(p.x, 200, 3700, 1, SCREEN_WIDTH);
+    int y = map(p.y, 240, 3800, 1, SCREEN_HEIGHT);
+#endif
 
     if (night_mode_active) {
       if (!temp_screen_wakeup_active) {
         wakeTap = true;
         temp_screen_wakeup_active = true;
-        analogWrite(LCD_BACKLIGHT_PIN, brightness);
+        setBacklight(brightness);
         temp_screen_wakeup_timer = lv_timer_create(handle_temp_screen_wakeup_timeout, 15000, nullptr);
         lv_timer_set_repeat_count(temp_screen_wakeup_timer, 1);
       } else {
@@ -334,17 +362,20 @@ void setup() {
   Serial.begin(115200);
   delay(100);
 
-  pinMode(LCD_BACKLIGHT_PIN, OUTPUT);
-
   lv_init();
   lv_tick_set_cb([]() -> uint32_t { return millis(); });
 
+#ifdef AURA_GUITION
+  guition::begin();
+#else
+  pinMode(LCD_BACKLIGHT_PIN, OUTPUT);
   // Init touchscreen
   touchscreenSPI.begin(XPT2046_CLK, XPT2046_MISO, XPT2046_MOSI, XPT2046_CS);
   touchscreen.begin(touchscreenSPI);
   touchscreen.setRotation(0);
 
   lv_display_t *disp = lv_tft_espi_create(SCREEN_WIDTH, SCREEN_HEIGHT, draw_buf, sizeof(draw_buf));
+#endif
   lv_indev_t *indev = lv_indev_create();
   lv_indev_set_type(indev, LV_INDEV_TYPE_POINTER);
   lv_indev_set_read_cb(indev, touchscreen_read);
@@ -363,7 +394,7 @@ void setup() {
   Serial.printf("Aura display %s, brightness %u/255\n", lightBackground ? "light" : "dark", brightness);
   use_24_hour = prefs.getBool("use24Hour", true);
   current_language = (Language)prefs.getUInt("language", LANG_DE);
-  analogWrite(LCD_BACKLIGHT_PIN, brightness);
+  setBacklight(brightness);
 
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
@@ -408,12 +439,21 @@ void loop() {
   delay(5);
 }
 
+static void styleBackground(lv_obj_t *scr) {
+  lv_obj_set_style_bg_color(scr, surface(false), LV_PART_MAIN);
+  if (squarePanel && !lightBackground) {
+    lv_obj_set_style_bg_grad_color(scr, lv_color_hex(0x234767), LV_PART_MAIN);
+    lv_obj_set_style_bg_grad_dir(scr, LV_GRAD_DIR_VER, LV_PART_MAIN);
+  } else {
+    lv_obj_set_style_bg_grad_dir(scr, LV_GRAD_DIR_NONE, LV_PART_MAIN);
+  }
+  lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, LV_PART_MAIN);
+}
+
 void wifi_splash_screen() {
   lv_obj_t *scr = lv_scr_act();
   lv_obj_clean(scr);
-  lv_obj_set_style_bg_color(scr, surface(false), LV_PART_MAIN);
-  lv_obj_set_style_bg_grad_dir(scr, LV_GRAD_DIR_NONE, LV_PART_MAIN);
-  lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, LV_PART_MAIN);
+  styleBackground(scr);
 
   const LocalizedStrings* strings = get_strings(current_language);
   lv_obj_t *lbl = lv_label_create(scr);
@@ -425,52 +465,89 @@ void wifi_splash_screen() {
   lv_scr_load(scr);
 }
 
-void create_ui() {
-  lv_obj_t *scr = lv_scr_act();
-  lv_obj_set_style_bg_color(scr, surface(false), LV_PART_MAIN);
-  lv_obj_set_style_bg_grad_dir(scr, LV_GRAD_DIR_NONE, LV_PART_MAIN);
-  lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, LV_PART_MAIN);
+static void layoutForecastItem(int i, lv_obj_t *name, lv_obj_t *primary, lv_obj_t *secondary, lv_obj_t *icon) {
+  lv_obj_set_style_text_color(name, ink(false), 0);
+  lv_obj_set_style_text_color(primary, ink(false), 0);
+  lv_obj_set_style_text_color(secondary, ink(true), 0);
+  lv_obj_set_style_text_font(name, get_font_16(), 0);
+  lv_obj_set_style_text_font(primary, squarePanel ? get_font_20() : get_font_16(), 0);
+  lv_obj_set_style_text_font(secondary, get_font_16(), 0);
+  lv_label_set_text(secondary, "");
+  if (squarePanel) {
+    // Seven 64 px columns. Downsample the full weather artwork for sharper symbols.
+    const int x = (i - 3) * 64;
+    lv_obj_align(name, LV_ALIGN_TOP_MID, x, 18);
+    lv_img_set_src(icon, &image_partly_cloudy);
+    lv_image_set_scale(icon, 144);
+    lv_obj_align(icon, LV_ALIGN_TOP_MID, x, 27);
+    lv_obj_align(primary, LV_ALIGN_TOP_MID, x, 119);
+    lv_obj_align(secondary, LV_ALIGN_TOP_MID, x, 157);
+  } else {
+    lv_obj_align(name, LV_ALIGN_TOP_LEFT, 2, i * 24);
+    lv_obj_align(primary, LV_ALIGN_TOP_RIGHT, 0, i * 24);
+    lv_obj_align(secondary, LV_ALIGN_TOP_RIGHT, -55, i * 24);
+    lv_img_set_src(icon, &icon_partly_cloudy);
+    lv_obj_align(icon, LV_ALIGN_TOP_LEFT, 72, i * 24);
+  }
+}
 
+void create_ui() {
+  const lv_font_t *bodyFont = squarePanel ? get_font_20() : get_font_16();
+  const lv_font_t *captionFont = squarePanel ? get_font_16() : get_font_12();
+  constexpr int valueX = squarePanel ? 86 : 50;
+  lv_obj_t *scr = lv_scr_act();
+  styleBackground(scr);
+
+  if (squarePanel) {
+    lbl_place = lv_label_create(scr);
+    lv_obj_set_size(lbl_place, 328, lv_font_get_line_height(bodyFont));
+    lv_label_set_long_mode(lbl_place, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_font(lbl_place, bodyFont, 0);
+    lv_obj_set_style_text_color(lbl_place, ink(false), 0);
+    lv_label_set_text(lbl_place, location.c_str());
+    lv_obj_align(lbl_place, LV_ALIGN_TOP_LEFT, 22, 16);
+  }
   img_today_icon = lv_img_create(scr);
   lv_img_set_src(img_today_icon, &image_partly_cloudy);
-  lv_obj_align(img_today_icon, LV_ALIGN_TOP_MID, -64, 4);
+  lv_obj_align(img_today_icon, LV_ALIGN_TOP_MID, squarePanel ? -123 : -64, squarePanel ? 77 : 4);
+  if (squarePanel) lv_image_set_scale(img_today_icon, 384);
 
   const LocalizedStrings* strings = get_strings(current_language);
 
   lbl_update = lv_label_create(scr);
-  lv_obj_set_style_text_font(lbl_update, get_font_12(), 0);
+  lv_obj_set_style_text_font(lbl_update, captionFont, 0);
   lv_obj_set_style_text_color(lbl_update, ink(false), 0);
-  lv_obj_align(lbl_update, LV_ALIGN_TOP_MID, 50, 94);
+  lv_obj_align(lbl_update, LV_ALIGN_TOP_MID, valueX, squarePanel ? 166 : 94);
   lv_label_set_text(lbl_update, "");
 
   lbl_today_temp = lv_label_create(scr);
   lv_label_set_text(lbl_today_temp, strings->temp_placeholder);
   lv_obj_set_style_text_font(lbl_today_temp, &lv_font_montserrat_32, LV_PART_MAIN);
-  lv_obj_align(lbl_today_temp, LV_ALIGN_TOP_MID, 50, 23);
+  lv_obj_align(lbl_today_temp, LV_ALIGN_TOP_MID, valueX, squarePanel ? 54 : 23);
   lv_obj_set_style_text_color(lbl_today_temp, ink(false), LV_PART_MAIN);
 
   lbl_today_feels_like = lv_label_create(scr);
   lv_label_set_text(lbl_today_feels_like, strings->feels_like_temp);
-  lv_obj_set_style_text_font(lbl_today_feels_like, get_font_16(), LV_PART_MAIN);
+  lv_obj_set_style_text_font(lbl_today_feels_like, bodyFont, LV_PART_MAIN);
   lv_obj_set_style_text_color(lbl_today_feels_like, ink(false), LV_PART_MAIN);
-  lv_obj_align(lbl_today_feels_like, LV_ALIGN_TOP_MID, 50, 71);
+  lv_obj_align(lbl_today_feels_like, LV_ALIGN_TOP_MID, valueX, squarePanel ? 133 : 71);
 
   lbl_forecast = lv_label_create(scr);
   lv_label_set_text(lbl_forecast, strings->seven_day_forecast);
-  lv_obj_set_style_text_font(lbl_forecast, get_font_12(), LV_PART_MAIN);
+  lv_obj_set_style_text_font(lbl_forecast, captionFont, LV_PART_MAIN);
   lv_obj_set_style_text_color(lbl_forecast, ink(false), LV_PART_MAIN);
-  lv_obj_align(lbl_forecast, LV_ALIGN_TOP_LEFT, 20, 110);
+  lv_obj_align(lbl_forecast, LV_ALIGN_TOP_LEFT, squarePanel ? 22 : 20, squarePanel ? 225 : 110);
 
   box_daily = lv_obj_create(scr);
-  lv_obj_set_size(box_daily, 220, 180);
-  lv_obj_align(box_daily, LV_ALIGN_TOP_LEFT, 10, 135);
+  lv_obj_set_size(box_daily, squarePanel ? 448 : 220, squarePanel ? 204 : 180);
+  lv_obj_align(box_daily, LV_ALIGN_TOP_LEFT, squarePanel ? 16 : 10, squarePanel ? 260 : 135);
   lv_obj_set_style_bg_color(box_daily, surface(true), LV_PART_MAIN);
   lv_obj_set_style_bg_opa(box_daily, LV_OPA_COVER, LV_PART_MAIN);
   lv_obj_set_style_radius(box_daily, 4, LV_PART_MAIN);
   lv_obj_set_style_border_width(box_daily, 0, LV_PART_MAIN);
   lv_obj_clear_flag(box_daily, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_scrollbar_mode(box_daily, LV_SCROLLBAR_MODE_OFF);
-  lv_obj_set_style_pad_all(box_daily, 6, LV_PART_MAIN);
+  lv_obj_set_style_pad_all(box_daily, squarePanel ? 0 : 6, LV_PART_MAIN);
   lv_obj_set_style_pad_gap(box_daily, 0, LV_PART_MAIN);
   lv_obj_add_event_cb(box_daily, daily_cb, LV_EVENT_CLICKED, NULL);
 
@@ -480,33 +557,19 @@ void create_ui() {
     lbl_daily_low[i] = lv_label_create(box_daily);
     img_daily[i] = lv_img_create(box_daily);
 
-    lv_obj_set_style_text_color(lbl_daily_day[i], ink(false), LV_PART_MAIN);
-    lv_obj_set_style_text_font(lbl_daily_day[i], get_font_16(), LV_PART_MAIN);
-    lv_obj_align(lbl_daily_day[i], LV_ALIGN_TOP_LEFT, 2, i * 24);
-
-    lv_obj_set_style_text_color(lbl_daily_high[i], ink(false), LV_PART_MAIN);
-    lv_obj_set_style_text_font(lbl_daily_high[i], get_font_16(), LV_PART_MAIN);
-    lv_obj_align(lbl_daily_high[i], LV_ALIGN_TOP_RIGHT, 0, i * 24);
-
-    lv_label_set_text(lbl_daily_low[i], "");
-    lv_obj_set_style_text_color(lbl_daily_low[i], ink(true), LV_PART_MAIN);
-    lv_obj_set_style_text_font(lbl_daily_low[i], get_font_16(), LV_PART_MAIN);
-    lv_obj_align(lbl_daily_low[i], LV_ALIGN_TOP_RIGHT, -55, i * 24);
-
-    lv_img_set_src(img_daily[i], &icon_partly_cloudy);
-    lv_obj_align(img_daily[i], LV_ALIGN_TOP_LEFT, 72, i * 24);
+    layoutForecastItem(i, lbl_daily_day[i], lbl_daily_high[i], lbl_daily_low[i], img_daily[i]);
   }
 
   box_hourly = lv_obj_create(scr);
-  lv_obj_set_size(box_hourly, 220, 180);
-  lv_obj_align(box_hourly, LV_ALIGN_TOP_LEFT, 10, 135);
+  lv_obj_set_size(box_hourly, squarePanel ? 448 : 220, squarePanel ? 204 : 180);
+  lv_obj_align(box_hourly, LV_ALIGN_TOP_LEFT, squarePanel ? 16 : 10, squarePanel ? 260 : 135);
   lv_obj_set_style_bg_color(box_hourly, surface(true), LV_PART_MAIN);
   lv_obj_set_style_bg_opa(box_hourly, LV_OPA_COVER, LV_PART_MAIN);
   lv_obj_set_style_radius(box_hourly, 4, LV_PART_MAIN);
   lv_obj_set_style_border_width(box_hourly, 0, LV_PART_MAIN);
   lv_obj_clear_flag(box_hourly, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_scrollbar_mode(box_hourly, LV_SCROLLBAR_MODE_OFF);
-  lv_obj_set_style_pad_all(box_hourly, 6, LV_PART_MAIN);
+  lv_obj_set_style_pad_all(box_hourly, squarePanel ? 0 : 6, LV_PART_MAIN);
   lv_obj_set_style_pad_gap(box_hourly, 0, LV_PART_MAIN);
   lv_obj_add_event_cb(box_hourly, hourly_cb, LV_EVENT_CLICKED, NULL);
 
@@ -516,31 +579,17 @@ void create_ui() {
     lbl_hourly_temp[i] = lv_label_create(box_hourly);
     img_hourly[i] = lv_img_create(box_hourly);
 
-    lv_obj_set_style_text_color(lbl_hourly[i], ink(false), LV_PART_MAIN);
-    lv_obj_set_style_text_font(lbl_hourly[i], get_font_16(), LV_PART_MAIN);
-    lv_obj_align(lbl_hourly[i], LV_ALIGN_TOP_LEFT, 2, i * 24);
-
-    lv_obj_set_style_text_color(lbl_hourly_temp[i], ink(false), LV_PART_MAIN);
-    lv_obj_set_style_text_font(lbl_hourly_temp[i], get_font_16(), LV_PART_MAIN);
-    lv_obj_align(lbl_hourly_temp[i], LV_ALIGN_TOP_RIGHT, 0, i * 24);
-
-    lv_label_set_text(lbl_precipitation_probability[i], "");
-    lv_obj_set_style_text_color(lbl_precipitation_probability[i], ink(true), LV_PART_MAIN);
-    lv_obj_set_style_text_font(lbl_precipitation_probability[i], get_font_16(), LV_PART_MAIN);
-    lv_obj_align(lbl_precipitation_probability[i], LV_ALIGN_TOP_RIGHT, -55, i * 24);
-
-    lv_img_set_src(img_hourly[i], &icon_partly_cloudy);
-    lv_obj_align(img_hourly[i], LV_ALIGN_TOP_LEFT, 72, i * 24);
+    layoutForecastItem(i, lbl_hourly[i], lbl_hourly_temp[i], lbl_precipitation_probability[i], img_hourly[i]);
   }
 
   lv_obj_add_flag(box_hourly, LV_OBJ_FLAG_HIDDEN);
 
   // Create clock label in the top-right corner
   lbl_clock = lv_label_create(scr);
-  lv_obj_set_style_text_font(lbl_clock, get_font_16(), LV_PART_MAIN);
+  lv_obj_set_style_text_font(lbl_clock, bodyFont, LV_PART_MAIN);
   lv_obj_set_style_text_color(lbl_clock, ink(true), LV_PART_MAIN);
   lv_label_set_text(lbl_clock, "");
-  lv_obj_align(lbl_clock, LV_ALIGN_TOP_RIGHT, -10, 2);
+  lv_obj_align(lbl_clock, LV_ALIGN_TOP_RIGHT, squarePanel ? -22 : -10, squarePanel ? 16 : 2);
   clearWeather();
 }
 
@@ -596,6 +645,7 @@ static void location_save_event_cb(lv_event_t *e) {
 
   prefs.putString("location", opts);
   location = prefs.getString("location");
+  if (squarePanel) lv_label_set_text(lbl_place, location.c_str());
 
   ++locationId;
   lastForecast.clear();
@@ -705,10 +755,10 @@ void create_location_dialog() {
   location_win = lv_win_create(lv_scr_act());
   lv_obj_t *title = lv_win_add_title(location_win, strings->change_location);
   lv_obj_t *header = lv_win_get_header(location_win);
-  lv_obj_set_style_height(header, 30, 0);
+  lv_obj_set_style_height(header, squarePanel ? 44 : 30, 0);
   lv_obj_set_style_text_font(title, get_font_16(), 0);
   lv_obj_set_style_margin_left(title, 10, 0);
-  lv_obj_set_size(location_win, 240, 320);
+  lv_obj_set_size(location_win, SCREEN_WIDTH, SCREEN_HEIGHT);
   lv_obj_center(location_win);
 
   lv_obj_t *cont = lv_win_get_content(location_win);
@@ -722,7 +772,7 @@ void create_location_dialog() {
   lv_textarea_set_one_line(loc_ta, true);
   lv_textarea_set_max_length(loc_ta, 48);
   lv_textarea_set_placeholder_text(loc_ta, strings->city_placeholder);
-  lv_obj_set_width(loc_ta, 170);
+  lv_obj_set_width(loc_ta, SCREEN_WIDTH - 70);
   lv_obj_align_to(loc_ta, lbl, LV_ALIGN_OUT_RIGHT_MID, 5, 0);
 
   lv_obj_add_event_cb(loc_ta, ta_event_cb, LV_EVENT_CLICKED, kb);
@@ -734,7 +784,7 @@ void create_location_dialog() {
   lv_obj_align(lbl2, LV_ALIGN_TOP_LEFT, 5, 50);
 
   results_dd = lv_dropdown_create(cont);
-  lv_obj_set_width(results_dd, 200);
+  lv_obj_set_width(results_dd, SCREEN_WIDTH - 40);
   lv_obj_align(results_dd, LV_ALIGN_TOP_LEFT, 5, 70);
   lv_obj_set_style_text_font(results_dd, get_font_14(), LV_PART_MAIN);
   lv_obj_set_style_text_font(results_dd, get_font_14(), LV_PART_SELECTED);
@@ -784,13 +834,13 @@ void toggleBackground() {
 void create_settings_window() {
   if (settings_win) return;
 
-  int vertical_element_spacing = 21;
+  int vertical_element_spacing = squarePanel ? 32 : 21;
 
   const LocalizedStrings* strings = get_strings(current_language);
   settings_win = lv_win_create(lv_scr_act());
 
   lv_obj_t *header = lv_win_get_header(settings_win);
-  lv_obj_set_style_height(header, 30, 0);
+  lv_obj_set_style_height(header, squarePanel ? 44 : 30, 0);
 
   lv_obj_t *title = lv_win_add_title(settings_win, strings->aura_settings);
   lv_obj_set_style_text_font(title, get_font_14(), 0);
@@ -814,7 +864,7 @@ void create_settings_window() {
   }, LV_EVENT_CLICKED, nullptr);
 
   lv_obj_center(settings_win);
-  lv_obj_set_width(settings_win, 240);
+  lv_obj_set_width(settings_win, SCREEN_WIDTH);
 
   lv_obj_t *cont = lv_win_get_content(settings_win);
 
@@ -827,13 +877,13 @@ void create_settings_window() {
   lv_slider_set_range(slider, 1, 255);
   uint32_t saved_b = brightness;
   lv_slider_set_value(slider, saved_b, LV_ANIM_OFF);
-  lv_obj_set_width(slider, 100);
+  lv_obj_set_width(slider, squarePanel ? 260 : 100);
   lv_obj_align_to(slider, lbl_b, LV_ALIGN_OUT_RIGHT_MID, 10, 0);
 
   lv_obj_add_event_cb(slider, [](lv_event_t *e){
     lv_obj_t *s = (lv_obj_t*)lv_event_get_target(e);
     uint32_t v = lv_slider_get_value(s);
-    analogWrite(LCD_BACKLIGHT_PIN, v);
+    setBacklight(v);
     brightness = v;
   }, LV_EVENT_VALUE_CHANGED, NULL);
 
@@ -889,7 +939,7 @@ void create_settings_window() {
   lv_obj_align_to(lbl_loc_l, lbl_u, LV_ALIGN_OUT_BOTTOM_LEFT, 0, vertical_element_spacing);
 
   lbl_loc = lv_label_create(cont);
-  lv_obj_set_width(lbl_loc, 125);
+  lv_obj_set_width(lbl_loc, squarePanel ? 320 : 125);
   lv_label_set_long_mode(lbl_loc, LV_LABEL_LONG_SCROLL_CIRCULAR);
   lv_label_set_text(lbl_loc, location.c_str());
   lv_obj_set_style_text_font(lbl_loc, get_font_12(), LV_PART_MAIN);
@@ -1029,12 +1079,12 @@ bool night_mode_should_be_active() {
 }
 
 void activate_night_mode() {
-  analogWrite(LCD_BACKLIGHT_PIN, 0);
+  setBacklight(0);
   night_mode_active = true;
 }
 
 void deactivate_night_mode() {
-  analogWrite(LCD_BACKLIGHT_PIN, brightness);
+  setBacklight(brightness);
   night_mode_active = false;
 }
 
@@ -1124,6 +1174,7 @@ void renderForecast(JsonDocument &doc) {
   setenv("TZ", doc["timezone"] == "Europe/Zurich" ? "CET-1CEST,M3.5.0,M10.5.0/3" : zone, 1);
   tzset();
 
+  const char *forecastUnit = squarePanel ? "" : (use_fahrenheit ? "F" : "C");
   char unit = use_fahrenheit ? 'F' : 'C';
   const char *stamp = doc["current"]["time"];
   lv_label_set_text_fmt(lbl_update, "%s %s", current_language == LANG_DE ? "Stand" : "As of", stamp + 11);
@@ -1135,9 +1186,15 @@ void renderForecast(JsonDocument &doc) {
   lv_label_set_text_fmt(lbl_today_temp, "%.1f°%c", t_now, unit);
   // Fit the actual glyphs, including signs, rounding and the unit, beside the 100 px icon.
   const char *value = lv_label_get_text(lbl_today_temp);
-  for (auto font : {&lv_font_montserrat_38, &lv_font_montserrat_32, &lv_font_montserrat_28}) {
+#ifdef AURA_GUITION
+  const lv_font_t *sizes[] = {&temperature_64, &lv_font_montserrat_48, &lv_font_montserrat_38};
+#else
+  const lv_font_t *sizes[] = {&lv_font_montserrat_38, &lv_font_montserrat_32, &lv_font_montserrat_28};
+#endif
+  for (auto font : sizes) {
     lv_obj_set_style_text_font(lbl_today_temp, font, 0);
-    if (lv_text_get_width(value, strlen(value), font, 0) <= 132) break;
+    if (squarePanel) lv_obj_set_y(lbl_today_temp, 122 - lv_font_get_line_height(font));
+    if (lv_text_get_width(value, strlen(value), font, 0) <= (squarePanel ? 258 : 132)) break;
   }
   lv_label_set_text_fmt(lbl_today_feels_like, "%s %d°%c", strings->feels_like_temp, (int)lroundf(t_ap), unit);
   fogContrast(img_today_icon, code_now);
@@ -1164,10 +1221,10 @@ void renderForecast(JsonDocument &doc) {
     }
 
     lv_label_set_text_fmt(lbl_daily_day[i], "%s", dayStr);
-    lv_label_set_text_fmt(lbl_daily_high[i], "%d°%c", (int)lroundf(mx), unit);
-    lv_label_set_text_fmt(lbl_daily_low[i], "%d°%c", (int)lroundf(mn), unit);
+    lv_label_set_text_fmt(lbl_daily_high[i], "%d°%s", (int)lroundf(mx), forecastUnit);
+    lv_label_set_text_fmt(lbl_daily_low[i], "%d°%s", (int)lroundf(mn), forecastUnit);
     fogContrast(img_daily[i], weather_codes[i]);
-    lv_img_set_src(img_daily[i], choose_icon(weather_codes[i].as<int>(), (i == 0) ? is_day : 1));
+    lv_img_set_src(img_daily[i], (squarePanel ? choose_image : choose_icon)(weather_codes[i].as<int>(), (i == 0) ? is_day : 1));
   }
 
   JsonArray hours = doc["hourly"]["time"].as<JsonArray>();
@@ -1197,9 +1254,9 @@ void renderForecast(JsonDocument &doc) {
     else
       lv_label_set_text(lbl_precipitation_probability[i], "--");
     if (i == 0 && current_language != LANG_FR) temp = t_now;
-    lv_label_set_text_fmt(lbl_hourly_temp[i], "%d°%c", (int)lroundf(temp), unit);
+    lv_label_set_text_fmt(lbl_hourly_temp[i], "%d°%s", (int)lroundf(temp), forecastUnit);
     fogContrast(img_hourly[i], hourly_weather_codes[i]);
-    lv_img_set_src(img_hourly[i], choose_icon(hourly_weather_codes[i].as<int>(), hourly_is_day[i].as<int>()));
+    lv_img_set_src(img_hourly[i], (squarePanel ? choose_image : choose_icon)(hourly_weather_codes[i].as<int>(), hourly_is_day[i].as<int>()));
   }
 }
 

@@ -37,3 +37,18 @@ c++ -std=c++17 tests/recovery.cpp -o /tmp/aura-recovery
 Der erste Test verwendet eine gespeicherte API-Antwort und prüft auch Frost, echte Nullwerte, fehlende Temperaturen, ungültige Datumsangaben und gekürzte Vorhersagen. Der zweite simuliert Ausfälle, Wiederverbindung und 100.000 Abrufintervalle über mehrere Überläufe des Millisekundenzählers.
 
 Die Konfiguration ist für das ESP32-2432S028R mit ILI9341 und 4 MB Flash ausgelegt. Vor einem Update das Partitionslayout prüfen und ein vollständiges Backup außerhalb von Git ablegen. Es kann WLAN-Zugangsdaten enthalten.
+
+## Guition ESP32-4848S040C
+
+Für das quadratische 4-Zoll-Panel mit ESP32-S3, 16 MB Flash, OPI-PSRAM, ST7701S und GT911 gibt es ein eigenes PlatformIO-Ziel. Ohne Angabe eines Ziels bleibt das CYD voreingestellt.
+
+```sh
+pio run -e guition
+pio run -e guition -t upload
+```
+
+Der zweite Befehl überschreibt die Firmware und schreibt die Partitionstabelle aus `guition.csv`. Vor dem Wechsel von einem anderen Projekt das Gerät sichern und den USB-Port prüfen. Zum Einrichten ohne gespeichertes WLAN mit „Aura“ verbinden.
+
+Die Anzeige startet bei leerem Speicher mit dunkelblauem Verlauf. Oben kurz tippen öffnet die Einstellungen, langes Drücken wechselt zwischen Hell und Dunkel. Ein Tipp in die Vorhersage wechselt zwischen sieben Tagen und sieben Stunden. In den sieben Spalten stehen die Tageshöchstwerte in Weiß und die Tiefstwerte in Hellblau. In der Stundenansicht zeigt die hellblaue Zeile die Niederschlagswahrscheinlichkeit. Die Temperatureinheit steht oben beim aktuellen Wert. Die Montage entspricht der nativen Panel-Ausrichtung (0°).
+
+Nach dem Flashen die Touch-Zuordnung, Helligkeit und das Aufwecken im Nachtmodus prüfen. Beim Wetterabruf und Speichern der Einstellungen auf Bildversatz achten. Die RGB-Ansteuerung verwendet wie das Garagendisplay zwei interne DMA-Zwischenpuffer.
