@@ -4,6 +4,12 @@ Das Display zeigt Modellwerte von Open-Meteo für die Außenluft in zwei Metern 
 
 Die große Zahl zeigt Zehntelgrade. „Stand“ gibt die Ortszeit des Wetterwerts an. „Jetzt“ rundet denselben Wert auf ganze Grad. Die weiteren Stunden zeigen die Prognose. Im Normalbetrieb erfolgt der Abruf alle zehn Minuten.
 
+## Lesbarkeit am Aufstellort
+
+Oben bei der Temperatur gedrückt halten, bis der Hintergrund wechselt. Ein kurzer Tipp öffnet die Einstellungen. Über „Hell“ oder „Dunkel“ in der Titelleiste lässt sich die jeweils andere Ansicht ebenfalls wählen. Die Auswahl bleibt nach einem Neustart erhalten. Der Helligkeitsregler wirkt sofort. Zum Speichern „Schließen“ antippen. Der Nachtmodus bleibt unabhängig davon aktiv, wenn er eingeschaltet ist.
+
+Die dunkle Ansicht verwendet weiße Schrift auf sehr dunklem Blau, die helle Ansicht fast schwarze Schrift auf Weiß. Beide verwenden einfarbige Flächen. Der rechnerische Kontrast der Hauptschrift in der Vorhersage steigt von etwa 3:1 auf über 16:1. Die Angaben beziehen sich auf die RGB565-Farbwerte. Auf dem echten Panel hängt die Lesbarkeit zusätzlich vom Einfallswinkel des Lichts und der Blickrichtung ab.
+
 ## Betrieb ohne Aufsicht
 
 - Bei „Offline“ fehlt WLAN. „Alt“ kennzeichnet einen fehlgeschlagenen Abruf oder veraltete Daten. Daneben stehen Monat, Tag und Uhrzeit des letzten gültigen Wetterwerts. Nach einem Neustart oder Ortswechsel erscheint bis zum ersten gültigen Abruf „--“.
