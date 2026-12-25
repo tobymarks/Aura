@@ -199,10 +199,18 @@ static uint8_t* allocBuffer() {
   return (uint8_t*)buf;
 }
 
+static uint8_t* rotated;
+
 static void flushCb(lv_display_t* disp, const lv_area_t* area, uint8_t* px) {
   lv_area_t a = *area;
+  const auto format = lv_display_get_color_format(disp);
+  const int w = lv_area_get_width(area);
+  const int h = lv_area_get_height(area);
+  lv_display_rotate_area(disp, &a);
+  lv_draw_sw_rotate(px, rotated, w, h, lv_draw_buf_width_to_stride(w, format),
+                    lv_draw_buf_width_to_stride(h, format), lv_display_get_rotation(disp), format);
   // Kopiert in den Framebuffer im PSRAM; danach ist der LVGL-Puffer wieder frei
-  esp_lcd_panel_draw_bitmap(panel, a.x1, a.y1, a.x2 + 1, a.y2 + 1, px);
+  esp_lcd_panel_draw_bitmap(panel, a.x1, a.y1, a.x2 + 1, a.y2 + 1, rotated);
   lv_display_flush_ready(disp);
 }
 static void begin() {
@@ -212,6 +220,9 @@ static void begin() {
   initRgbPanel();
   initTouch();
   lv_display_t* disp = lv_display_create(LCD_WIDTH, LCD_HEIGHT);
+  // LVGL dreht die GT911-Rohkoordinaten passend zum Bild zurück.
+  lv_display_set_rotation(disp, LV_DISPLAY_ROTATION_90);
+  rotated = allocBuffer();
   lv_display_set_flush_cb(disp, flushCb);
   lv_display_set_buffers(disp, allocBuffer(), nullptr, BUF_BYTES, LV_DISPLAY_RENDER_MODE_PARTIAL);
 }
